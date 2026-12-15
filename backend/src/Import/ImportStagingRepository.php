@@ -283,4 +283,94 @@ final class ImportStagingRepository
             'batch_id' => $batchId,
         ]);
     }
+
+    public function fetchDiffResults(
+        int $batchId,
+        int $afterId = 0,
+        int $limit = 500
+    ): array {
+        if ($limit < 1) {
+            throw new \InvalidArgumentException(
+                'Limit must be greater than zero.'
+            );
+        }
+
+        $statement = $this->pdo->prepare(
+            <<<'SQL'
+        SELECT
+            id,
+            line_number,
+            action,
+            reason
+        FROM import_rows
+        WHERE batch_id = :batch_id
+          AND id > :after_id
+          AND action IS NOT NULL
+        ORDER BY id ASC
+        LIMIT :limit
+        SQL
+        );
+
+        $statement->bindValue(':batch_id', $batchId, \PDO::PARAM_INT);
+        $statement->bindValue(':after_id', $afterId, \PDO::PARAM_INT);
+        $statement->bindValue(':limit', $limit, \PDO::PARAM_INT);
+
+        $statement->execute();
+
+        return $statement->fetchAll();
+    }
+
+    public function applyDiffResults(int $batchId): void
+    {
+        $statement = $this->pdo->prepare(
+            <<<'SQL'
+        INSERT INTO enrolments (
+            email,
+            first_name,
+            last_name,
+            course_code,
+            role,
+            starts_at,
+            ends_at,
+            status,
+            source_updated_at,
+            updated_at
+        )
+        SELECT
+            data->>'email',
+            data->>'first_name',
+            data->>'last_name',
+            data->>'course_code',
+            data->>'role',
+            (data->>'starts_at')::timestamptz,
+            (data->>'ends_at')::timestamptz,
+            data->>'status',
+            (data->>'source_updated_at')::timestamptz,
+            CURRENT_TIMESTAMP
+        FROM import_rows
+        WHERE batch_id = :batch_id
+          AND action IN ('create', 'update')
+        ORDER BY id ASC
+        ON CONFLICT (email, course_code)
+        DO UPDATE SET
+            first_name = EXCLUDED.first_name,
+            last_name = EXCLUDED.last_name,
+            role = EXCLUDED.role,
+            starts_at = EXCLUDED.starts_at,
+            ends_at = EXCLUDED.ends_at,
+            status = EXCLUDED.status,
+            source_updated_at = EXCLUDED.source_updated_at,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE EXCLUDED.source_updated_at >= enrolments.source_updated_at
+        SQL
+        );
+
+        $statement->execute([
+            'batch_id' => $batchId,
+        ]);
+    }
+    public function getConnection(): PDO
+    {
+        return $this->pdo;
+    }
 }
