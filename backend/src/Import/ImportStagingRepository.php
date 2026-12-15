@@ -11,8 +11,7 @@ final class ImportStagingRepository
 {
     public function __construct(
         private readonly PDO $pdo
-    ) {
-    }
+    ) {}
 
     public function createBatch(string $filename): int
     {
@@ -63,5 +62,75 @@ final class ImportStagingRepository
                 'data' => $json,
             ]);
         }
+    }
+
+
+    /**
+     * @return array<int, array{
+     *     id: int,
+     *     line_number: int,
+     *     data: array<string, mixed>
+     * }>
+     */
+    public function fetchRowsForValidation(
+        int $batchId,
+        int $afterId,
+        int $limit = 500
+    ): array {
+        if ($limit < 1) {
+            throw new \InvalidArgumentException(
+                'Limit must be greater than zero.'
+            );
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT id, line_number, data
+         FROM import_rows
+         WHERE batch_id = :batch_id
+           AND id > :after_id
+         ORDER BY id ASC
+         LIMIT :limit'
+        );
+
+        $statement->bindValue(':batch_id', $batchId, PDO::PARAM_INT);
+        $statement->bindValue(':after_id', $afterId, PDO::PARAM_INT);
+        $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+
+        $statement->execute();
+
+        $rows = [];
+
+        while ($row = $statement->fetch()) {
+            $rows[] = [
+                'id' => (int) $row['id'],
+                'line_number' => (int) $row['line_number'],
+                'data' => json_decode(
+                    $row['data'],
+                    true,
+                    512,
+                    JSON_THROW_ON_ERROR
+                ),
+            ];
+        }
+
+        return $rows;
+    }
+
+    public function updateRowResult(
+        int $rowId,
+        string $action,
+        string $reason
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE import_rows
+         SET action = :action,
+             reason = :reason
+         WHERE id = :id'
+        );
+
+        $statement->execute([
+            'id' => $rowId,
+            'action' => $action,
+            'reason' => $reason,
+        ]);
     }
 }
