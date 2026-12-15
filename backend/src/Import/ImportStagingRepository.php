@@ -155,4 +155,83 @@ final class ImportStagingRepository
             'reason' => $reason,
         ]);
     }
+
+    public function markRoleConflicts(int $batchId): void
+    {
+        $statement = $this->pdo->prepare(
+            'WITH conflicting_groups AS (
+            SELECT
+                data->>\'email\' AS email,
+                data->>\'course_code\' AS course_code
+            FROM import_rows
+            WHERE batch_id = :batch_id_select
+              AND action IS NULL
+            GROUP BY
+                data->>\'email\',
+                data->>\'course_code\'
+            HAVING COUNT(DISTINCT data->>\'role\') > 1
+        )
+        UPDATE import_rows AS rows
+        SET action = \'conflict\',
+            reason = \'role_conflict_in_file\'
+        FROM conflicting_groups AS groups
+        WHERE rows.batch_id = :batch_id_update
+          AND rows.action IS NULL
+          AND rows.data->>\'email\' = groups.email
+          AND rows.data->>\'course_code\' = groups.course_code'
+        );
+
+        $statement->execute([
+            'batch_id_select' => $batchId,
+            'batch_id_update' => $batchId,
+        ]);
+    }
+
+
+    public function markInFileDuplicates(int $batchId): void
+    {
+        $statement = $this->pdo->prepare(
+            'WITH ranked_rows AS (
+            SELECT
+                id,
+                data->>\'email\' AS email,
+                data->>\'course_code\' AS course_code,
+                data->>\'role\' AS role,
+                (data->>\'source_updated_at\')::timestamptz AS source_updated_at,
+                FIRST_VALUE(
+                    (data->>\'source_updated_at\')::timestamptz
+                ) OVER (
+                    PARTITION BY
+                        data->>\'email\',
+                        data->>\'course_code\',
+                        data->>\'role\'
+                    ORDER BY line_number ASC
+                ) AS first_source_updated_at,
+                ROW_NUMBER() OVER (
+                    PARTITION BY
+                        data->>\'email\',
+                        data->>\'course_code\',
+                        data->>\'role\'
+                    ORDER BY line_number ASC
+                ) AS row_number
+            FROM import_rows
+            WHERE batch_id = :batch_id
+              AND action IS NULL
+        )
+        UPDATE import_rows AS target
+        SET action = \'skip\',
+            reason = CASE
+                WHEN ranked.source_updated_at < ranked.first_source_updated_at
+                    THEN \'stale_source\'
+                ELSE \'duplicate_in_file\'
+            END
+        FROM ranked_rows AS ranked
+        WHERE target.id = ranked.id
+          AND ranked.row_number > 1'
+        );
+
+        $statement->execute([
+            'batch_id' => $batchId,
+        ]);
+    }
 }
