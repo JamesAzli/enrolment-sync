@@ -9,23 +9,33 @@ use App\Database\ConnectionFactory;
 
 $command = $argv[1] ?? null;
 
+
 if ($command === 'create-schema') {
     try {
         $pdo = ConnectionFactory::createFromEnvironment();
 
-        $schemaPath = __DIR__ . '/../backend/database/schema.sql';
+        $schemaFiles = [
+            __DIR__ . '/../backend/database/schema.sql',
+            __DIR__ . '/../backend/database/staging_schema.sql',
+        ];
 
-        if (!file_exists($schemaPath)) {
-            throw new RuntimeException('Schema file not found.');
+        foreach ($schemaFiles as $schemaPath) {
+            if (!file_exists($schemaPath)) {
+                throw new RuntimeException(
+                    sprintf('Schema file not found: %s', $schemaPath)
+                );
+            }
+
+            $schema = file_get_contents($schemaPath);
+
+            if ($schema === false) {
+                throw new RuntimeException(
+                    sprintf('Unable to read schema file: %s', $schemaPath)
+                );
+            }
+
+            $pdo->exec($schema);
         }
-
-        $schema = file_get_contents($schemaPath);
-
-        if ($schema === false) {
-            throw new RuntimeException('Unable to read schema file.');
-        }
-
-        $pdo->exec($schema);
 
         echo "Database schema created successfully." . PHP_EOL;
         exit(0);
