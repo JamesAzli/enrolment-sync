@@ -133,4 +133,26 @@ final class ImportStagingRepository
             'reason' => $reason,
         ]);
     }
+
+    public function updateValidatedRow(
+        int $rowId,
+        array $data,
+        ?string $action,
+        ?string $reason
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE import_rows
+         SET data = CAST(:data AS JSONB),
+             action = :action,
+             reason = :reason
+         WHERE id = :id'
+        );
+
+        $statement->execute([
+            'id' => $rowId,
+            'data' => json_encode($data, JSON_THROW_ON_ERROR),
+            'action' => $action,
+            'reason' => $reason,
+        ]);
+    }
 }
