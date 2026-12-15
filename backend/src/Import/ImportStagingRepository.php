@@ -373,4 +373,39 @@ final class ImportStagingRepository
     {
         return $this->pdo;
     }
+
+    public function updateBatchStatus(int $batchId, string $status): void
+    {
+        $allowedStatuses = [
+            'processing',
+            'previewed',
+            'applied',
+            'failed',
+        ];
+
+        if (!in_array($status, $allowedStatuses, true)) {
+            throw new \InvalidArgumentException(
+                'Invalid import batch status.'
+            );
+        }
+
+        $statement = $this->pdo->prepare(
+            <<<'SQL'
+        UPDATE import_batches
+        SET status = :status,
+            completed_at = CASE
+                WHEN :status_completed IN ('applied', 'failed')
+                    THEN CURRENT_TIMESTAMP
+                ELSE completed_at
+            END
+        WHERE id = :batch_id
+        SQL
+        );
+
+        $statement->execute([
+            'status' => $status,
+            'status_completed' => $status,
+            'batch_id' => $batchId,
+        ]);
+    }
 }

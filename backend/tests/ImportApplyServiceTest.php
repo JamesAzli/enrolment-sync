@@ -25,6 +25,11 @@ final class ImportApplyServiceTest extends TestCase
             'apply-service-test.csv'
         );
 
+        $this->repository->updateBatchStatus(
+            $this->batchId,
+            'previewed'
+        );
+
         $this->emailPrefix = 'apply-test-' . bin2hex(random_bytes(4));
     }
 
@@ -190,5 +195,91 @@ final class ImportApplyServiceTest extends TestCase
         $statement->execute(['email' => $email]);
 
         return $statement->fetch();
+    }
+
+    public function testOlderSourceDoesNotOverwriteNewerEnrolment(): void
+    {
+        $email = $this->emailPrefix . '-stale@example.com';
+
+        // Existing database record has a newer timestamp.
+        $insert = $this->pdo->prepare(
+            <<<'SQL'
+        INSERT INTO enrolments (
+            email,
+            first_name,
+            last_name,
+            course_code,
+            role,
+            starts_at,
+            ends_at,
+            status,
+            source_updated_at
+        )
+        VALUES (
+            :email,
+            'Newer',
+            'Student',
+            'MATH101',
+            'student',
+            '2026-01-01T00:00:00Z',
+            '2026-12-31T00:00:00Z',
+            'active',
+            '2026-06-01T00:00:00Z'
+        )
+        SQL
+        );
+
+        $insert->execute(['email' => $email]);
+
+        // Incoming CSV record has an older timestamp.
+        $this->insertStagedRow(1, [
+            'email' => $email,
+            'first_name' => 'Older',
+            'last_name' => 'Student',
+            'course_code' => 'MATH101',
+            'role' => 'student',
+            'starts_at' => '2026-01-01T00:00:00+00:00',
+            'ends_at' => '2026-12-31T00:00:00+00:00',
+            'status' => 'active',
+            'source_updated_at' => '2026-03-01T00:00:00+00:00',
+        ], 'update', 'ok');
+
+        $this->service->apply($this->batchId);
+
+        $record = $this->findEnrolment($email);
+
+        self::assertNotFalse($record);
+        self::assertSame('Newer', $record['first_name']);
+        self::assertSame(
+            '2026-06-01 00:00:00+00',
+            $record['source_updated_at']
+        );
+    }
+
+    public function testSuccessfulApplyMarksBatchAsApplied(): void
+    {
+        $this->service->apply($this->batchId);
+
+        $statement = $this->pdo->prepare(
+            'SELECT status FROM import_batches WHERE id = :batch_id'
+        );
+
+        $statement->execute([
+            'batch_id' => $this->batchId,
+        ]);
+
+        self::assertSame('applied', $statement->fetchColumn());
+    }
+
+    public function testCannotApplySameBatchTwice(): void
+    {
+        $this->service->apply($this->batchId);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage(
+            'Only previewed import batches can be applied.'
+        );
+
+        $this->service->apply($this->batchId);
     }
 }
