@@ -28,4 +28,63 @@ final class CsvParserTest extends TestCase
         // Additional columns should also be preserved.
         self::assertArrayHasKey('notes', $records[0]['data']);
     }
+
+
+    public function testItRejectsMissingRequiredHeaders(): void
+    {
+        $filePath = tempnam(sys_get_temp_dir(), 'csv_');
+
+        file_put_contents(
+            $filePath,
+            "email,first_name,last_name\njohn@example.com,John,Doe\n"
+        );
+
+        try {
+            $parser = new CsvParser();
+
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Missing required CSV column: course_code');
+
+            iterator_to_array($parser->parse($filePath));
+        } finally {
+            unlink($filePath);
+        }
+    }
+
+    public function testItRejectsDuplicateHeaders(): void
+    {
+        $filePath = tempnam(sys_get_temp_dir(), 'csv_');
+
+        file_put_contents(
+            $filePath,
+            "email,email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at\n"
+        );
+
+        try {
+            $parser = new CsvParser();
+
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('CSV contains duplicate column names.');
+
+            iterator_to_array($parser->parse($filePath));
+        } finally {
+            unlink($filePath);
+        }
+    }
+
+    public function testItRejectsEmptyCsv(): void
+    {
+        $filePath = tempnam(sys_get_temp_dir(), 'csv_');
+
+        try {
+            $parser = new CsvParser();
+
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('CSV file is empty.');
+
+            iterator_to_array($parser->parse($filePath));
+        } finally {
+            unlink($filePath);
+        }
+    }
 }
