@@ -1,0 +1,43 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use App\Database\ConnectionFactory;
+
+$command = $argv[1] ?? null;
+
+if ($command === 'create-schema') {
+    try {
+        $pdo = ConnectionFactory::createFromEnvironment();
+
+        $schemaPath = __DIR__ . '/../backend/database/schema.sql';
+
+        if (!file_exists($schemaPath)) {
+            throw new RuntimeException('Schema file not found.');
+        }
+
+        $schema = file_get_contents($schemaPath);
+
+        if ($schema === false) {
+            throw new RuntimeException('Unable to read schema file.');
+        }
+
+        $pdo->exec($schema);
+
+        echo "Database schema created successfully." . PHP_EOL;
+        exit(0);
+    } catch (Throwable $exception) {
+        fwrite(
+            STDERR,
+            'Error: ' . $exception->getMessage() . PHP_EOL
+        );
+
+        exit(1);
+    }
+}
+
+fwrite(STDERR, "Usage: php bin/sync create-schema" . PHP_EOL);
+exit(1);
