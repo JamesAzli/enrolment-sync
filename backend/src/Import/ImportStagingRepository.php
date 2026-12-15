@@ -234,4 +234,53 @@ final class ImportStagingRepository
             'batch_id' => $batchId,
         ]);
     }
+
+    public function compareRowsWithEnrolments(int $batchId): void
+    {
+        $statement = $this->pdo->prepare(
+            'WITH comparisons AS (
+            SELECT
+                staged.id,
+                CASE
+                    WHEN existing.id IS NULL
+                        THEN \'create\'
+                    WHEN (staged.data->>\'source_updated_at\')::timestamptz
+                         < existing.source_updated_at
+                        THEN \'skip\'
+                    WHEN (staged.data->>\'source_updated_at\')::timestamptz
+                         = existing.source_updated_at
+                         AND staged.data->>\'first_name\' = existing.first_name
+                         AND staged.data->>\'last_name\' = existing.last_name
+                         AND staged.data->>\'role\' = existing.role
+                         AND staged.data->>\'status\' = existing.status
+                         AND (staged.data->>\'starts_at\')::timestamptz = existing.starts_at
+                         AND (staged.data->>\'ends_at\')::timestamptz = existing.ends_at
+                        THEN \'unchanged\'
+                    ELSE \'update\'
+                END AS action,
+                CASE
+                    WHEN existing.id IS NOT NULL
+                         AND (staged.data->>\'source_updated_at\')::timestamptz
+                             < existing.source_updated_at
+                        THEN \'stale_source\'
+                    ELSE \'ok\'
+                END AS reason
+            FROM import_rows AS staged
+            LEFT JOIN enrolments AS existing
+                ON existing.email = staged.data->>\'email\'
+                AND existing.course_code = staged.data->>\'course_code\'
+            WHERE staged.batch_id = :batch_id
+              AND staged.action IS NULL
+        )
+        UPDATE import_rows AS target
+        SET action = comparisons.action,
+            reason = comparisons.reason
+        FROM comparisons
+        WHERE target.id = comparisons.id'
+        );
+
+        $statement->execute([
+            'batch_id' => $batchId,
+        ]);
+    }
 }
