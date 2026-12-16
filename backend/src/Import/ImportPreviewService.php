@@ -22,12 +22,18 @@ final class ImportPreviewService
             $this->validator->validate($batchId);
             $this->diffService->generate($batchId);
 
-            $this->repository->updateBatchStatus($batchId, 'previewed');
+            $this->repository->updateBatchStatus(
+                $batchId,
+                'previewed'
+            );
 
             return $batchId;
         } catch (\Throwable $exception) {
             if ($batchId !== null) {
-                $this->repository->updateBatchStatus($batchId, 'failed');
+                $this->repository->updateBatchStatus(
+                    $batchId,
+                    'failed'
+                );
             }
 
             throw $exception;
