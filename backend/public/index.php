@@ -53,6 +53,23 @@ if (
         ], 400);
     }
 
+    $action = $_GET['action'] ?? null;
+
+    $allowedActions = [
+        'create',
+        'update',
+        'unchanged',
+        'skip',
+        'conflict',
+    ];
+
+    if (
+        $action !== null
+        && !in_array($action, $allowedActions, true)
+    ) {
+        sendJson(['error' => 'Invalid action filter.'], 400);
+    }
+
     try {
         $pdo = ConnectionFactory::createFromEnvironment();
         $repository = new ImportStagingRepository($pdo);
@@ -74,7 +91,8 @@ if (
         $results = $repository->fetchDiffResults(
             $batchId,
             $afterId,
-            $limit + 1
+            $limit + 1,
+            $action
         );
 
         $hasMore = count($results) > $limit;
@@ -86,13 +104,28 @@ if (
         $rows = [];
 
         foreach ($results as $row) {
+            $data = json_decode(
+                $row['data'] ?? '{}',
+                true,
+                512,
+                JSON_THROW_ON_ERROR
+            );
+
             $rows[] = [
                 'line' => (int) $row['line_number'] - 1,
+                'email' => $data['email'] ?? '',
+                'first_name' => $data['first_name'] ?? '',
+                'last_name' => $data['last_name'] ?? '',
+                'course_code' => $data['course_code'] ?? '',
+                'role' => $data['role'] ?? '',
+                'starts_at' => $data['starts_at'] ?? '',
+                'ends_at' => $data['ends_at'] ?? '',
+                'status' => $data['status'] ?? '',
+                'source_updated_at' => $data['source_updated_at'] ?? '',
                 'action' => $row['action'],
                 'reason' => $row['reason'],
             ];
         }
-
         $nextAfterId = $results === []
             ? $afterId
             : (int) end($results)['id'];
@@ -111,6 +144,103 @@ if (
 
         sendJson([
             'error' => 'Unable to retrieve import preview.',
+        ], 500);
+    }
+}
+
+// GET /api/imports/{id}/rejects
+if (
+    $method === 'GET'
+    && preg_match('#^/api/imports/([0-9]+)/rejects$#', $path, $matches)
+) {
+    $batchId = (int) $matches[1];
+
+    if ($batchId < 1) {
+        sendJson(['error' => 'Invalid batch ID.'], 400);
+    }
+
+    try {
+        $pdo = ConnectionFactory::createFromEnvironment();
+        $repository = new ImportStagingRepository($pdo);
+
+        $batch = $repository->findBatch($batchId);
+
+        if ($batch === null) {
+            sendJson(['error' => 'Import batch not found.'], 404);
+        }
+
+        if (!in_array($batch['status'], ['previewed', 'applied'], true)) {
+            sendJson([
+                'error' => 'Rejected rows are not available.',
+                'status' => $batch['status'],
+            ], 409);
+        }
+
+        $rejectedRows = $repository->fetchRejectedRows($batchId);
+
+        $stream = fopen('php://temp', 'r+');
+
+        if ($stream === false) {
+            throw new RuntimeException('Unable to create CSV output.');
+        }
+
+        $headers = [
+            'line',
+            'email',
+            'first_name',
+            'last_name',
+            'course_code',
+            'role',
+            'starts_at',
+            'ends_at',
+            'status',
+            'source_updated_at',
+            'action',
+            'reason',
+        ];
+
+        fputcsv($stream, $headers, ',', '"', '');
+
+        foreach ($rejectedRows as $row) {
+            $data = json_decode(
+                $row['data'] ?? '{}',
+                true,
+                512,
+                JSON_THROW_ON_ERROR
+            );
+
+            fputcsv($stream, [
+                (int) $row['line_number'] - 1,
+                $data['email'] ?? '',
+                $data['first_name'] ?? '',
+                $data['last_name'] ?? '',
+                $data['course_code'] ?? '',
+                $data['role'] ?? '',
+                $data['starts_at'] ?? '',
+                $data['ends_at'] ?? '',
+                $data['status'] ?? '',
+                $data['source_updated_at'] ?? '',
+                $row['action'],
+                $row['reason'],
+            ], ',', '"', '');
+        }
+
+        rewind($stream);
+        $csv = stream_get_contents($stream);
+        fclose($stream);
+
+        header('Content-Type: text/csv; charset=utf-8');
+        header(
+            'Content-Disposition: attachment; filename="rejects.csv"'
+        );
+
+        echo $csv;
+        exit;
+    } catch (Throwable $exception) {
+        error_log($exception->getMessage());
+
+        sendJson([
+            'error' => 'Unable to generate rejects CSV.',
         ], 500);
     }
 }

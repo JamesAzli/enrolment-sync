@@ -293,7 +293,8 @@ final class ImportStagingRepository
     public function fetchDiffResults(
         int $batchId,
         int $afterId = 0,
-        int $limit = 500
+        int $limit = 500,
+        ?string $action = null
     ): array {
         if ($limit < 1) {
             throw new \InvalidArgumentException(
@@ -301,27 +302,59 @@ final class ImportStagingRepository
             );
         }
 
-        $statement = $this->pdo->prepare(
-            <<<'SQL'
+        $sql = <<<'SQL'
         SELECT
             id,
             line_number,
+            data,
             action,
             reason
         FROM import_rows
         WHERE batch_id = :batch_id
           AND id > :after_id
           AND action IS NOT NULL
-        ORDER BY id ASC
-        LIMIT :limit
+    SQL;
+
+        if ($action !== null) {
+            $sql .= ' AND action = :action';
+        }
+
+        $sql .= ' ORDER BY id ASC LIMIT :limit';
+
+        $statement = $this->pdo->prepare($sql);
+
+        $statement->bindValue(':batch_id', $batchId, PDO::PARAM_INT);
+        $statement->bindValue(':after_id', $afterId, PDO::PARAM_INT);
+        $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+
+        if ($action !== null) {
+            $statement->bindValue(':action', $action, PDO::PARAM_STR);
+        }
+
+        $statement->execute();
+
+        return $statement->fetchAll();
+    }
+
+    public function fetchRejectedRows(int $batchId): array
+    {
+        $statement = $this->pdo->prepare(
+            <<<'SQL'
+        SELECT
+            line_number,
+            data,
+            action,
+            reason
+        FROM import_rows
+        WHERE batch_id = :batch_id
+          AND action IN ('skip', 'conflict')
+        ORDER BY line_number ASC
         SQL
         );
 
-        $statement->bindValue(':batch_id', $batchId, \PDO::PARAM_INT);
-        $statement->bindValue(':after_id', $afterId, \PDO::PARAM_INT);
-        $statement->bindValue(':limit', $limit, \PDO::PARAM_INT);
-
-        $statement->execute();
+        $statement->execute([
+            'batch_id' => $batchId,
+        ]);
 
         return $statement->fetchAll();
     }

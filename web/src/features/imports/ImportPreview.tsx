@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import {
     getImportPreview,
     applyImport,
+    downloadRejects,
+    type ImportAction,
     type ImportPreviewResponse,
     type ImportPreviewRow,
 } from '../../services/importService'
@@ -13,6 +15,7 @@ interface ImportPreviewProps {
 function ImportPreview({ batchId }: ImportPreviewProps) {
     const [preview, setPreview] = useState<ImportPreviewResponse | null>(null)
     const [rows, setRows] = useState<ImportPreviewRow[]>([])
+    const [selectedAction, setSelectedAction] = useState<ImportAction | ''>('')
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState('')
     const [isApplying, setIsApplying] = useState(false)
@@ -25,9 +28,16 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
         async function loadPreview() {
             setIsLoading(true)
             setError('')
+            setRows([])
+            setPreview(null)
 
             try {
-                const result = await getImportPreview(batchId)
+                const result = await getImportPreview(
+                    batchId,
+                    0,
+                    50,
+                    selectedAction || undefined,
+                )
 
                 if (!cancelled) {
                     setPreview(result)
@@ -53,7 +63,7 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
         return () => {
             cancelled = true
         }
-    }, [batchId])
+    }, [batchId, selectedAction])
 
     async function handleNextPage() {
         if (!preview || !preview.has_more) return
@@ -66,6 +76,7 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
                 batchId,
                 preview.next_after_id,
                 preview.limit,
+                selectedAction || undefined,
             )
 
             setPreview(result)
@@ -130,6 +141,31 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
                 </span>
             </div>
 
+            <div className="preview-controls">
+                <label htmlFor="action-filter">Filter by action</label>
+                <select
+                    id="action-filter"
+                    value={selectedAction}
+                    onChange={(event) =>
+                        setSelectedAction(event.target.value as ImportAction | '')
+                    }
+                >
+                    <option value="">All actions</option>
+                    <option value="create">Create</option>
+                    <option value="update">Update</option>
+                    <option value="unchanged">Unchanged</option>
+                    <option value="skip">Skip</option>
+                    <option value="conflict">Conflict</option>
+                </select>
+
+                <button
+                    className="secondary-button"
+                    onClick={() => downloadRejects(batchId)}
+                >
+                    Download rejects.csv
+                </button>
+            </div>
+
             {error && <p className="preview-error">{error}</p>}
 
             <div className="table-wrapper">
@@ -137,6 +173,13 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
                     <thead>
                         <tr>
                             <th>CSV Line</th>
+                            <th>Email</th>
+                            <th>Student Name</th>
+                            <th>Course</th>
+                            <th>Role</th>
+                            <th>Starts At</th>
+                            <th>Ends At</th>
+                            <th>Status</th>
                             <th>Action</th>
                             <th>Reason</th>
                         </tr>
@@ -146,6 +189,13 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
                         {rows.map((row, index) => (
                             <tr key={`${row.line}-${index}`}>
                                 <td>{row.line}</td>
+                                <td>{row.email}</td>
+                                <td>{`${row.first_name} ${row.last_name}`}</td>
+                                <td>{row.course_code}</td>
+                                <td>{row.role}</td>
+                                <td>{row.starts_at}</td>
+                                <td>{row.ends_at}</td>
+                                <td>{row.status}</td>
                                 <td>
                                     <span className={`action-badge ${row.action}`}>
                                         {row.action}
@@ -157,6 +207,7 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
                     </tbody>
                 </table>
             </div>
+
             {preview?.status === 'previewed' && (
                 <div className="apply-section">
                     <div>
@@ -201,7 +252,9 @@ function ImportPreview({ batchId }: ImportPreviewProps) {
             )}
 
             {rows.length === 0 && !error && (
-                <p className="preview-message">No preview rows available.</p>
+                <p className="preview-message">
+                    No preview rows available for this filter.
+                </p>
             )}
         </div>
     )
