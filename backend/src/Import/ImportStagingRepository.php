@@ -39,31 +39,38 @@ final class ImportStagingRepository
     /**
      * @param array<int, array{line: int, data: array<string, mixed>}> $rows
      */
+
     public function insertRows(int $batchId, array $rows): void
     {
         if ($rows === []) {
             return;
         }
 
-        $statement = $this->pdo->prepare(
-            'INSERT INTO import_rows (batch_id, line_number, data)
-             VALUES (:batch_id, :line_number, CAST(:data AS JSONB))'
-        );
+        $payload = [];
 
         foreach ($rows as $row) {
-            $json = json_encode(
-                $row['data'],
-                JSON_THROW_ON_ERROR
-            );
-
-            $statement->execute([
-                'batch_id' => $batchId,
+            $payload[] = [
                 'line_number' => $row['line'],
-                'data' => $json,
-            ]);
+                'data' => $row['data'],
+            ];
         }
-    }
 
+        $json = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        $statement = $this->pdo->prepare(
+            'INSERT INTO import_rows (batch_id, line_number, data)
+         SELECT
+             :batch_id,
+             (item->>\'line_number\')::BIGINT,
+             item->\'data\'
+         FROM jsonb_array_elements(CAST(:rows AS JSONB)) AS item'
+        );
+
+        $statement->execute([
+            'batch_id' => $batchId,
+            'rows' => $json,
+        ]);
+    }
 
     /**
      * @return array<int, array{
@@ -186,7 +193,6 @@ final class ImportStagingRepository
             'batch_id_update' => $batchId,
         ]);
     }
-
 
     public function markInFileDuplicates(int $batchId): void
     {
@@ -407,5 +413,43 @@ final class ImportStagingRepository
             'status_completed' => $status,
             'batch_id' => $batchId,
         ]);
+    }
+
+    public function updateValidatedRows(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+
+        $payload = [];
+
+        foreach ($rows as $row) {
+            $payload[] = [
+                'id' => $row['id'],
+                'data' => $row['data'],
+                'action' => $row['action'],
+                'reason' => $row['reason'],
+            ];
+        }
+
+        $json = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        $statement = $this->pdo->prepare(
+            'UPDATE import_rows AS target
+         SET
+             data = source.data,
+             action = source.action,
+             reason = source.reason
+         FROM jsonb_to_recordset(CAST(:rows AS JSONB))
+         AS source(
+             id BIGINT,
+             data JSONB,
+             action VARCHAR(20),
+             reason VARCHAR(50)
+         )
+         WHERE target.id = source.id'
+        );
+
+        $statement->execute(['rows' => $json]);
     }
 }
