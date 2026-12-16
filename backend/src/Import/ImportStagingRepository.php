@@ -380,6 +380,23 @@ final class ImportStagingRepository
         return $this->pdo;
     }
 
+    public function findBatch(int $batchId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT id, filename, status, created_at, completed_at
+         FROM import_batches
+         WHERE id = :batch_id'
+        );
+
+        $statement->execute([
+            'batch_id' => $batchId,
+        ]);
+
+        $batch = $statement->fetch();
+
+        return $batch === false ? null : $batch;
+    }
+
     public function updateBatchStatus(int $batchId, string $status): void
     {
         $allowedStatuses = [

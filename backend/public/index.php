@@ -25,6 +25,96 @@ function sendJson(array $data, int $status = 200): never
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 
+// GET /api/imports/{id}/preview
+if (
+    $method === 'GET'
+    && preg_match('#^/api/imports/([0-9]+)/preview$#', $path, $matches)
+) {
+    $batchId = (int) $matches[1];
+
+    $afterId = filter_var(
+        $_GET['after_id'] ?? 0,
+        FILTER_VALIDATE_INT
+    );
+
+    $limit = filter_var(
+        $_GET['limit'] ?? 50,
+        FILTER_VALIDATE_INT
+    );
+
+    if ($batchId < 1 || $afterId === false || $afterId < 0) {
+        sendJson(['error' => 'Invalid batch ID or after_id.'], 400);
+    }
+
+    if ($limit === false || $limit < 1 || $limit > 500) {
+        sendJson([
+            'error' => 'Limit must be between 1 and 500.',
+        ], 400);
+    }
+
+    try {
+        $pdo = ConnectionFactory::createFromEnvironment();
+        $repository = new ImportStagingRepository($pdo);
+
+        $batch = $repository->findBatch($batchId);
+
+        if ($batch === null) {
+            sendJson(['error' => 'Import batch not found.'], 404);
+        }
+
+        if (!in_array($batch['status'], ['previewed', 'applied'], true)) {
+            sendJson([
+                'error' => 'Import preview is not available.',
+                'status' => $batch['status'],
+            ], 409);
+        }
+
+        // Fetch one extra row to determine whether another page exists.
+        $results = $repository->fetchDiffResults(
+            $batchId,
+            $afterId,
+            $limit + 1
+        );
+
+        $hasMore = count($results) > $limit;
+
+        if ($hasMore) {
+            array_pop($results);
+        }
+
+        $rows = [];
+
+        foreach ($results as $row) {
+            $rows[] = [
+                'line' => (int) $row['line_number'] - 1,
+                'action' => $row['action'],
+                'reason' => $row['reason'],
+            ];
+        }
+
+        $nextAfterId = $results === []
+            ? $afterId
+            : (int) end($results)['id'];
+
+        sendJson([
+            'batch_id' => $batchId,
+            'status' => $batch['status'],
+            'after_id' => $afterId,
+            'next_after_id' => $nextAfterId,
+            'limit' => $limit,
+            'has_more' => $hasMore,
+            'rows' => $rows,
+        ]);
+    } catch (Throwable $exception) {
+        error_log($exception->getMessage());
+
+        sendJson([
+            'error' => 'Unable to retrieve import preview.',
+        ], 500);
+    }
+}
+
+// POST /api/imports
 if ($method !== 'POST' || $path !== '/api/imports') {
     sendJson(['error' => 'Endpoint not found.'], 404);
 }
@@ -52,11 +142,16 @@ if (!is_uploaded_file($upload['tmp_name'])) {
     sendJson(['error' => 'Invalid file upload.'], 400);
 }
 
-$tempDirectory = sys_get_temp_dir()
-    . '/enrolment-sync-'
-    . bin2hex(random_bytes(8));
+$tempDirectory = null;
+$filePath = null;
+$response = null;
+$responseStatus = 201;
 
 try {
+    $tempDirectory = sys_get_temp_dir()
+        . '/enrolment-sync-'
+        . bin2hex(random_bytes(8));
+
     if (!mkdir($tempDirectory, 0700)) {
         throw new RuntimeException('Unable to create temporary directory.');
     }
@@ -89,24 +184,28 @@ try {
 
     $batchId = $previewService->preview($filePath);
 
-    sendJson([
+    $response = [
         'message' => 'Import preview generated successfully.',
         'batch_id' => $batchId,
         'filename' => $filename,
         'status' => 'previewed',
-    ], 201);
+    ];
 } catch (Throwable $exception) {
     error_log($exception->getMessage());
 
-    sendJson([
+    $response = [
         'error' => 'Unable to process the uploaded CSV.',
-    ], 500);
+    ];
+
+    $responseStatus = 500;
 } finally {
-    if (isset($filePath) && is_file($filePath)) {
+    if ($filePath !== null && is_file($filePath)) {
         unlink($filePath);
     }
 
-    if (is_dir($tempDirectory)) {
+    if ($tempDirectory !== null && is_dir($tempDirectory)) {
         rmdir($tempDirectory);
     }
 }
+
+sendJson($response, $responseStatus);
