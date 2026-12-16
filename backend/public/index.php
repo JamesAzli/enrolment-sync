@@ -12,6 +12,7 @@ use App\Import\ImportPreviewService;
 use App\Import\ImportStagingRepository;
 use App\Import\StagedEnrolmentValidator;
 use App\Validation\EnrolmentValidator;
+use App\Import\ImportApplyService;
 
 function sendJson(array $data, int $status = 200): never
 {
@@ -110,6 +111,51 @@ if (
 
         sendJson([
             'error' => 'Unable to retrieve import preview.',
+        ], 500);
+    }
+}
+
+// POST /api/imports/{id}/apply
+if (
+    $method === 'POST'
+    && preg_match('#^/api/imports/([0-9]+)/apply$#', $path, $matches)
+) {
+    $batchId = (int) $matches[1];
+
+    if ($batchId < 1) {
+        sendJson(['error' => 'Invalid batch ID.'], 400);
+    }
+
+    try {
+        $pdo = ConnectionFactory::createFromEnvironment();
+        $repository = new ImportStagingRepository($pdo);
+
+        $batch = $repository->findBatch($batchId);
+
+        if ($batch === null) {
+            sendJson(['error' => 'Import batch not found.'], 404);
+        }
+
+        if ($batch['status'] !== 'previewed') {
+            sendJson([
+                'error' => 'Only previewed import batches can be applied.',
+                'status' => $batch['status'],
+            ], 409);
+        }
+
+        $applyService = new ImportApplyService($repository);
+        $applyService->apply($batchId);
+
+        sendJson([
+            'message' => 'Import applied successfully.',
+            'batch_id' => $batchId,
+            'status' => 'applied',
+        ]);
+    } catch (Throwable $exception) {
+        error_log($exception->getMessage());
+
+        sendJson([
+            'error' => 'Unable to apply import.',
         ], 500);
     }
 }
