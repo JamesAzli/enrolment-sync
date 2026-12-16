@@ -5,11 +5,20 @@ declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
 
+use App\Csv\CsvParser;
 use App\Database\ConnectionFactory;
+use App\Import\CsvImportStager;
+use App\Import\ImportApplyService;
+use App\Import\ImportDiffService;
+use App\Import\ImportPreviewService;
+use App\Import\ImportResultFormatter;
+use App\Import\ImportStagingRepository;
+use App\Import\StagedEnrolmentValidator;
+use App\Validation\EnrolmentValidator;
 
 $command = $argv[1] ?? null;
 
-
+// Create database schema.
 if ($command === 'create-schema') {
     try {
         $pdo = ConnectionFactory::createFromEnvironment();
@@ -40,14 +49,155 @@ if ($command === 'create-schema') {
         echo "Database schema created successfully." . PHP_EOL;
         exit(0);
     } catch (Throwable $exception) {
-        fwrite(
-            STDERR,
-            'Error: ' . $exception->getMessage() . PHP_EOL
-        );
-
+        fwrite(STDERR, 'Error: ' . $exception->getMessage() . PHP_EOL);
         exit(1);
     }
 }
 
-fwrite(STDERR, "Usage: php bin/sync create-schema" . PHP_EOL);
+// Import CSV.
+if ($command === 'import') {
+    $filePath = null;
+    $dryRun = false;
+    $format = 'text';
+
+    try {
+        // Read command-line options.
+        for ($i = 2; $i < $argc; $i++) {
+            $argument = $argv[$i];
+
+            if ($argument === '--file') {
+                $filePath = $argv[++$i] ?? null;
+            } elseif ($argument === '--dry-run') {
+                $dryRun = true;
+            } elseif (str_starts_with($argument, '--format=')) {
+                $format = substr($argument, strlen('--format='));
+            } else {
+                throw new InvalidArgumentException(
+                    sprintf('Unknown option: %s', $argument)
+                );
+            }
+        }
+
+        if ($filePath === null || $filePath === '') {
+            throw new InvalidArgumentException(
+                'The --file option is required.'
+            );
+        }
+
+        if (!is_file($filePath) || !is_readable($filePath)) {
+            throw new InvalidArgumentException(
+                sprintf('CSV file not found or unreadable: %s', $filePath)
+            );
+        }
+
+        $formatter = new ImportResultFormatter();
+        $formatter->validateFormat($format);
+
+        // Initialize the import services.
+        $pdo = ConnectionFactory::createFromEnvironment();
+        $repository = new ImportStagingRepository($pdo);
+
+        $stager = new CsvImportStager(
+            new CsvParser(),
+            $repository
+        );
+
+        $validator = new StagedEnrolmentValidator(
+            $repository,
+            new EnrolmentValidator()
+        );
+
+        $diffService = new ImportDiffService($repository);
+
+        $previewService = new ImportPreviewService(
+            $stager,
+            $validator,
+            $diffService,
+            $repository
+        );
+
+        $applyService = new ImportApplyService($repository);
+
+        // Dry-run changes must be rolled back.
+        if ($dryRun) {
+            $pdo->beginTransaction();
+        }
+
+        try {
+            // Generate the diff preview.
+            $batchId = $previewService->preview($filePath);
+
+            // Apply changes only for a normal import.
+            if (!$dryRun) {
+                $applyService->apply($batchId);
+            }
+
+            // Output results in batches to avoid loading everything into memory.
+            if ($format === 'json') {
+                echo '{"rows":[';
+            }
+
+            $afterId = 0;
+            $firstRow = true;
+
+            while (true) {
+                $rows = $repository->fetchDiffResults(
+                    $batchId,
+                    $afterId,
+                    500
+                );
+
+                if ($rows === []) {
+                    break;
+                }
+
+                foreach ($rows as $row) {
+                    $afterId = (int) $row['id'];
+
+                    if ($format === 'json') {
+                        if (!$firstRow) {
+                            echo ',';
+                        }
+
+                        echo $formatter->formatJsonRow($row);
+                    } else {
+                        echo $formatter->formatTextRow($row)
+                            . PHP_EOL;
+                    }
+
+                    $firstRow = false;
+                }
+            }
+
+            if ($format === 'json') {
+                echo ']}' . PHP_EOL;
+            }
+
+            // Permanently save normal imports.
+            // Discard all database changes for dry-runs.
+            if ($dryRun) {
+                $pdo->rollBack();
+            }
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            throw $exception;
+        }
+
+        exit(0);
+    } catch (Throwable $exception) {
+        fwrite(STDERR, 'Error: ' . $exception->getMessage() . PHP_EOL);
+        exit(1);
+    }
+}
+
+fwrite(
+    STDERR,
+    "Usage:\n"
+    . "  php bin/sync create-schema\n"
+    . "  php bin/sync import --file <csv> [--dry-run] [--format=json|text]\n"
+);
+
 exit(1);
