@@ -176,7 +176,7 @@ final class ImportStagingRepository
             GROUP BY
                 data->>\'email\',
                 data->>\'course_code\'
-            HAVING COUNT(DISTINCT data->>\'role\') > 1
+            HAVING MIN(data->>\'role\') <> MAX(data->>\'role\')
         )
         UPDATE import_rows AS rows
         SET action = \'conflict\',

@@ -39,3 +39,25 @@ CREATE INDEX IF NOT EXISTS idx_import_rows_batch
 
 CREATE INDEX IF NOT EXISTS idx_import_rows_batch_action
     ON import_rows(batch_id, action);
+
+CREATE INDEX IF NOT EXISTS idx_import_rows_role_conflicts
+ON import_rows (
+    batch_id,
+    (data->>'email'),
+    (data->>'course_code'),
+    (data->>'role')
+)
+WHERE action IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_import_rows_duplicates
+ON import_rows (
+    batch_id,
+    (data->>'email'),
+    (data->>'course_code'),
+    (data->>'role'),
+    line_number
+)
+WHERE action IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_import_rows_batch_id
+ON import_rows (batch_id, id);

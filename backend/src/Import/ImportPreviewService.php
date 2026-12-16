@@ -18,28 +18,16 @@ final class ImportPreviewService
         $batchId = null;
 
         try {
-            // 1. Parse the CSV and stage its records.
             $batchId = $this->stager->stage($filePath);
-
-            // 2. Validate and normalize staged records.
             $this->validator->validate($batchId);
-
-            // 3. Generate the diff.
             $this->diffService->generate($batchId);
 
-            // 4. Mark the batch ready for application.
-            $this->repository->updateBatchStatus(
-                $batchId,
-                'previewed'
-            );
+            $this->repository->updateBatchStatus($batchId, 'previewed');
 
             return $batchId;
         } catch (\Throwable $exception) {
             if ($batchId !== null) {
-                $this->repository->updateBatchStatus(
-                    $batchId,
-                    'failed'
-                );
+                $this->repository->updateBatchStatus($batchId, 'failed');
             }
 
             throw $exception;
